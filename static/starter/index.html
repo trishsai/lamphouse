@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="description" content="My own films, from my own server.">
+<title>My Cinema</title>
+<style>
+  :root { --bg: #060a14; --ink: #eef3fa; --dim: #a3b0c4; --accent: #ffb45e; --ease: cubic-bezier(.23, 1, .32, 1); }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 1.0625rem/1.5 system-ui, sans-serif; overflow-x: hidden; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
+
+  /* Sign in */
+  #login { min-height: 100vh; display: grid; place-content: center; gap: 1rem; width: min(22rem, 88vw); margin: auto; }
+  #login label { display: grid; gap: .375rem; color: var(--dim); }
+  #login input { padding: .75rem 1rem; border: 1px solid #ffffff40; border-radius: 8px; background: #0d1424; }
+  .main { background: var(--ink); color: #0a1120; padding: .75rem 1.5rem; border-radius: 99px; font-weight: 600; }
+  #message { min-height: 1.5em; color: var(--accent); }
+
+  /* Home */
+  #hero { position: relative; min-height: 62vh; padding: 5rem 4vw 2rem; display: flex; flex-direction: column; justify-content: end; align-items: start; gap: .75rem; }
+  #back { position: absolute; inset: 0; z-index: -1; background: 50% 25% / cover; }
+  #back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #060a14e6, #060a1433 70%), linear-gradient(#0000 40%, var(--bg)); }
+  h1, #title { font-size: clamp(2.25rem, 6vw, 5rem); line-height: 1; letter-spacing: -.04em; max-width: 14em; text-wrap: balance; }
+  #facts { color: var(--dim); }
+  #about { max-width: 38rem; min-height: 4.5em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #leave { position: absolute; top: 1.25rem; right: 4vw; background: #060a14b3; padding: .625rem 1.25rem; border-radius: 99px; }
+  .row { padding: .5rem 0; }
+  .row h2 { padding: 0 4vw; font-size: 1.125rem; }
+  .row div { display: flex; gap: 1rem; padding: 1.25rem 4vw 1.25rem; overflow-x: auto; scrollbar-width: none; scroll-padding: 4vw; }
+  .card { flex: 0 0 clamp(8rem, 13vw, 13rem); aspect-ratio: 2/3; border-radius: 10px; overflow: hidden; background: #17233d; position: relative; transition: transform .16s var(--ease); padding: 0; }
+  .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .card b { position: absolute; inset: auto 0 0; padding: .75rem; text-align: left; }
+  .card i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); }
+  .card:focus-visible { transform: scale(1.06); z-index: 1; }
+
+  /* Player */
+  #player { position: fixed; inset: 0; background: #000; z-index: 9; }
+  #player video { width: 100%; height: 100%; }
+  #player button { position: absolute; top: 1.25rem; left: 4vw; background: #000a; padding: .625rem 1.25rem; border-radius: 99px; }
+  @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
+</style>
+</head>
+<body>
+
+<form id="login">
+  <h1>My Cinema</h1>
+  <label>Server address <input name="server" type="url" placeholder="https://box.example.ts.net" required></label>
+  <label>Name <input name="user" autocomplete="username" autocapitalize="none" required></label>
+  <label>Password <input name="pass" type="password" autocomplete="current-password"></label>
+  <button class="main">Sign in</button>
+  <p id="message" role="status"></p>
+</form>
+
+<main id="home" hidden>
+  <section id="hero">
+    <div id="back"></div>
+    <button id="leave">Sign out</button>
+    <h2 id="title"></h2>
+    <p id="facts"></p>
+    <p id="about"></p>
+    <button class="main" id="play">Play</button>
+  </section>
+  <div id="rows"></div>
+</main>
+
+<section id="player" aria-label="Player" hidden>
+  <video controls playsinline></video>
+  <button id="close">Back</button>
+</section>
+
+<script type="module">
+import Hls from 'https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.mjs';
+
+// Put your server here to fill in the sign-in form. Never put a password in this file.
+const SERVER = '';
+
+const $ = q => document.querySelector(q);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const device = localStorage.device ??= crypto.randomUUID();
+let me = JSON.parse(localStorage.me || 'null');     // { server, id, token }
+let current = null, stopPlaying = () => {};
+
+// Every request to Jellyfin goes through here.
+async function api(path, { query, body } = {}) {
+  const url = new URL(me.server + path);
+  for (const [k, v] of Object.entries(query || {})) url.searchParams.set(k, v);
+  const token = me.token ? `, Token="${me.token}"` : '';
+  const res = await fetch(url, {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      Authorization: `MediaBrowser Client="My Cinema", Device="Browser", DeviceId="${device}", Version="1.0.0"${token}`,
+      ...(body && { 'Content-Type': 'application/json' }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw Object.assign(new Error(`Server answered ${res.status}`), { status: res.status });
+  return res.status === 204 ? null : res.json();
+}
+const image = (id, kind, width) => `${me.server}/Items/${id}/Images/${kind}?fillWidth=${width}&quality=85`;
+
+// ---------- Sign in ----------
+$('#login').server.value = me?.server || SERVER;
+$('#login').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  me = { server: f.server.value.trim().replace(/\/+$/, '') };
+  $('#message').textContent = 'Signing in…';
+  try {
+    const r = await api('/Users/AuthenticateByName', { body: { Username: f.user.value, Pw: f.pass.value } });
+    me = { ...me, id: r.User.Id, token: r.AccessToken };
+    localStorage.me = JSON.stringify(me);
+    f.pass.value = $('#message').textContent = '';
+    await home();
+  } catch (err) {
+    // Browsers can hide the reason for a refused sign-in, so ask whether the server is there at all.
+    const there = err.status || await fetch(me.server + '/System/Info/Public').then(r => r.ok, () => false);
+    $('#message').textContent = !there ? 'Can’t reach the server. Check the address, and that it starts with https.' : err.status > 401 ? err.message : 'That name or password is wrong.';
+  }
+});
+$('#leave').onclick = () => { localStorage.removeItem('me'); location.reload(); };
+
+// ---------- Home ----------
+async function home() {
+  const base = { userId: me.id, recursive: true, includeItemTypes: 'Movie', fields: 'Overview', limit: 20 };
+  const [resume, fresh, all] = await Promise.all([
+    api('/Items', { query: { ...base, filters: 'IsResumable', sortBy: 'DatePlayed', sortOrder: 'Descending' } }),
+    api('/Items', { query: { ...base, sortBy: 'DateCreated', sortOrder: 'Descending' } }),
+    api('/Items', { query: { ...base, sortBy: 'SortName', limit: 200 } }),
+  ]);
+  $('#rows').replaceChildren(...[
+    ['Pick up where you stopped', resume.Items], ['New on the shelf', fresh.Items], ['Everything', all.Items],
+  ].filter(([, films]) => films.length).map(([name, films]) =>
+    el('section', { className: 'row' }, el('h2', { textContent: name }), el('div', {}, ...films.map(card)))));
+  $('#login').hidden = true;
+  $('#home').hidden = false;
+  const first = $('.card');
+  if (first) first.focus(); else { $('#title').textContent = 'No films yet'; $('#play').hidden = true; }
+}
+function card(film) {
+  const b = el('button', { className: 'card', type: 'button', ariaLabel: film.Name, film });
+  if (film.ImageTags?.Primary) b.append(el('img', { src: image(film.Id, 'Primary', 440), alt: '', loading: 'lazy' }));
+  else b.append(el('b', { textContent: film.Name }));
+  const seen = film.UserData?.PlayedPercentage;
+  if (seen) { const bar = el('i'); bar.style.width = seen + '%'; b.append(bar); }
+  b.onfocus = () => show(film);
+  b.onclick = () => play(film);
+  return b;
+}
+function show(film) {
+  current = film;
+  $('#title').textContent = film.Name;
+  $('#facts').textContent = [film.ProductionYear, film.RunTimeTicks && Math.round(film.RunTimeTicks / 6e8) + ' min'].filter(Boolean).join(', ');
+  $('#about').textContent = film.Overview || '';
+  $('#back').style.backgroundImage = film.BackdropImageTags?.length ? `url("${image(film.Id, 'Backdrop', 1600)}")` : '';
+}
+$('#play').onclick = () => current && play(current);
+
+// ---------- Player ----------
+async function play(film) {
+  const video = $('video'), start = film.UserData?.PlaybackPositionTicks || 0;
+  const refocus = () => ([...document.querySelectorAll('.card')].find(c => c.film.Id === film.Id) || $('#play')).focus();
+  let closed = false;
+  stopPlaying = () => { closed = true; stopPlaying = () => {}; $('#player').hidden = true; refocus(); };
+  $('#player').hidden = false;
+  $('#close').focus();
+  try {
+    // Tell Jellyfin what this browser can play. It sends the file untouched when it fits and converts it when it doesn't.
+    const can = t => video.canPlayType(t) !== '';
+    const videoCodecs = ['h264', can('video/mp4; codecs="hvc1.1.6.L120.90"') && 'hevc', can('video/mp4; codecs="av01.0.08M.08"') && 'av1'].filter(Boolean).join();
+    const info = await api(`/Items/${film.Id}/PlaybackInfo`, { query: { userId: me.id }, body: {
+      StartTimeTicks: start, AutoOpenLiveStream: true,
+      DeviceProfile: {
+        MaxStreamingBitrate: 40_000_000,
+        DirectPlayProfiles: [{ Type: 'Video', Container: 'mp4,m4v', VideoCodec: videoCodecs, AudioCodec: 'aac,mp3' }, { Type: 'Video', Container: 'webm', VideoCodec: 'vp8,vp9,av1', AudioCodec: 'opus,vorbis' }],
+        TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac', Context: 'Streaming', MaxAudioChannels: '2' }],
+        SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],
+      },
+    } });
+    if (closed) return;                               // Back was pressed while it was loading
+    const source = info.MediaSources[0];
+    if (!source) throw new Error('Nothing to play');
+    const url = source.SupportsDirectPlay || !source.TranscodingUrl
+      ? `${me.server}/Videos/${film.Id}/stream?static=true&mediaSourceId=${source.Id}&ApiKey=${me.token}`
+      : me.server + source.TranscodingUrl;
+
+    let hls;
+    if (url.includes('.m3u8') && Hls.isSupported()) { hls = new Hls({ startPosition: start / 1e7 }); hls.loadSource(url); hls.attachMedia(video); }
+    else { video.src = url; video.onloadedmetadata = () => { video.currentTime = start / 1e7; }; }
+    for (const s of source.MediaStreams.filter(s => s.Type === 'Subtitle' && s.DeliveryUrl))
+      video.append(el('track', { kind: 'subtitles', label: s.DisplayTitle, srclang: s.Language || '', src: me.server + s.DeliveryUrl }));
+    video.play().catch(() => {});                    // some browsers want one more press
+
+    // Remember the place, so any other Jellyfin app can carry on from here.
+    const report = (path = '') => api('/Sessions/Playing' + path, { body: {
+      ItemId: film.Id, MediaSourceId: source.Id, PlaySessionId: info.PlaySessionId, CanSeek: true,
+      IsPaused: video.paused, PositionTicks: Math.round(video.currentTime * 1e7),
+    } }).catch(() => {});
+    report();
+    const timer = setInterval(() => report('/Progress'), 10_000);
+    stopPlaying = async () => {
+      stopPlaying = () => {};
+      clearInterval(timer);
+      const saved = report('/Stopped');
+      hls?.destroy();
+      video.onloadedmetadata = null; video.removeAttribute('src'); video.replaceChildren(); video.load();
+      $('#player').hidden = true;
+      await saved; await home().catch(() => {});
+      refocus();
+    };
+  } catch (err) {
+    stopPlaying();
+    $('#about').textContent = `This film won’t play. ${err.message}.`;
+  }
+}
+$('#close').onclick = () => stopPlaying();
+
+// ---------- Remote and arrow keys ----------
+const memory = new Map();
+addEventListener('keydown', e => {
+  if (!$('#player').hidden) { if (e.key === 'Escape') stopPlaying(); return; }
+  const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
+  if (!step || $('#home').hidden) return;
+  const rows = [...document.querySelectorAll('.row')], now = document.activeElement.closest('.row');
+  let r = rows.indexOf(now);
+  e.preventDefault();
+  if (r < 0) return $('.card')?.focus();
+  const cards = row => [...row.querySelectorAll('.card')];
+  memory.set(r, cards(now).indexOf(document.activeElement));
+  if (r === 0 && step[0] < 0) { scrollTo({ top: 0 }); return $('#play').focus({ preventScroll: true }); }
+  r = Math.max(0, Math.min(rows.length - 1, r + step[0]));
+  const list = cards(rows[r]), at = Math.max(0, Math.min(list.length - 1, (memory.get(r) ?? 0) + step[1]));
+  memory.set(r, at);
+  list[at].focus({ preventScroll: true });
+  list[at].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+});
+
+if (me?.token) home().catch(err => {
+  if (err.status === 401) { localStorage.removeItem('me'); $('#message').textContent = 'Please sign in again.'; }
+  else $('#message').textContent = 'Can’t reach the server right now.';
+});
+</script>
+</body>
+</html>
