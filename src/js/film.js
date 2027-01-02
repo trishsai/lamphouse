@@ -5,6 +5,7 @@ import { reels } from '../reels.mjs';
 export const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const smooth = t => { t = clamp(t); return t * t * t * (t * (t * 6 - 15) + 10); };
+const AMBIENT = 80;                                  // ms between pictures while only the clouds and the strip's sway move
 const step = (a, b, x) => { x = clamp((x - a) / (b - a)); return x * x * (3 - 2 * x); };
 export const INTRO = 2;                              // text frames before the first chapter
 const GATES = INTRO + reels.length - 1, FLY = 1.5, SEG = .9, REST = .35, SUB = 26, E = .115, G = .035, RATIO = 1440 / 838, RAD = Math.PI / 180;
@@ -99,7 +100,7 @@ export class Film {
     this.on(this.stage, 'pointermove', e => { if (e.pointerType === 'mouse') { this.tx = e.clientX / this.vw * 2 - 1; this.kick(); } });
     // Tabbing to a frame brings that frame into the gate.
     this.on(this.stage, 'focusin', e => { const f = e.target.closest('.frame'); if (f && e.target.matches(':focus-visible')) { this.stop(); scrollTo(0, this.scrollFor(+f.dataset.g)); } });
-    this.on(document, 'visibilitychange', () => { this.last = performance.now(); this.kick(); });
+    this.on(document, 'visibilitychange', () => { if (document.hidden) { this.hold(); clearTimeout(this.idle); } else this.kick(); });
     this.on(this.canvas, 'webglcontextlost', e => { e.preventDefault(); document.documentElement.classList.remove('gl'); this.destroy(); });
     // Anything the visitor does takes the reel out of autoplay.
     const halt = e => { if (!e.target.closest?.('[data-act]')) this.stop(); };
@@ -137,7 +138,7 @@ export class Film {
       const c = document.createElement('canvas'), n = +name[4]; c.width = 720; c.height = 420; const x = c.getContext('2d'); x.fillStyle = '#070d1c'; x.fillRect(0, 0, 720, 420);
       for (const [px, py, r, col] of n ? [[40, 400, 420, '#7f83c9cc'], [700, 20, 380, '#56639fb0'], [640, 420, 300, '#3d4f8a88']] : [[20, 330, 430, '#7d86cfcc'], [720, 120, 340, '#3b62a8bb'], [420, 440, 260, '#48598f77']]) { const g = x.createRadialGradient(px, py, 0, px, py, r); g.addColorStop(0, col); g.addColorStop(1, col.slice(0, 7) + '00'); x.fillStyle = g; x.fillRect(0, 0, 720, 420); }
       slot.t = this.upload(c, true); slot.has = 1;
-    } else { const i = new Image(); i.src = `/stills/${name}.jpg`; i.decode().then(() => { if (!this.dead) { slot.t = this.upload(i, true); slot.has = 1; this.dirty = 1; this.kick(); } }, () => {}); }
+    } else { const i = new Image(); i.src = `/stills/${name}${this.fw * Math.min(devicePixelRatio || 1, 1.75) <= 760 ? '-720' : ''}.webp`; i.decode().then(() => { if (!this.dead) { slot.t = this.upload(i, true); slot.has = 1; this.dirty = 1; this.kick(); } }, () => {}); }
     return slot;
   }
   read() { return (this.frozen ?? scrollY) / this.vh; }
@@ -149,12 +150,12 @@ export class Film {
   rect() { return { x: (this.vw - this.fw) / 2, y: (this.vh - this.fh) / 2, w: this.fw, h: this.fh }; }
 
   // Autoplay. It moves the real scroll position, so letting go of it anywhere leaves the page in a normal state.
-  play(from) { this.auto = { g: from ?? this.gate(), wait: from == null && this.gate() < 0 ? 2500 : 0, move: null }; this.last = performance.now(); this.label(); this.kick(); }
-  stop() { if (this.auto) { this.auto = null; this.label(); } this.enter = Math.max(this.enter, .0001); }
+  play(from) { this.auto = { g: from ?? this.gate(), wait: from == null && this.gate() < 0 ? 2500 : 0, due: 0 }; this.label(); this.kick(); }
+  stop() { if (this.auto) { this.hold(); this.auto = null; this.label(); } this.enter = Math.max(this.enter, .0001); }
   glide(g, ms) { this.move = { a: scrollY, b: this.scrollFor(g), t: 0, ms }; this.last = performance.now(); this.kick(); }
   act(k, to) {
     const g = this.gate();
-    if (k === 'skip') { this.enter = 1; this.auto = { g: INTRO, wait: 4200 }; this.glide(INTRO, g < 0 ? 1500 : 900); }
+    if (k === 'skip') { this.enter = 1; this.auto = { g: INTRO, wait: 4200, due: 0 }; this.glide(INTRO, g < 0 ? 1500 : 900); }
     else if (k === 'next') { this.stop(); this.go(g + 1); } else if (k === 'prev') { this.stop(); this.go(g - 1); } else if (k === 'to') { this.stop(); this.go(to); }
     else if (k === 'toggle') { if (this.auto) { this.stop(); this.move = null; } else this.play(g >= GATES - 1 ? INTRO - 1 : g); }
     this.label();
@@ -165,21 +166,30 @@ export class Film {
     const m = this.move;
     if (m) { m.t += ms / m.ms; const t = clamp(m.t), e = t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2; scrollTo(0, lerp(m.a, m.b, e)); if (t >= 1) this.move = null; return; }
     const a = this.auto; if (!a) return;
-    a.wait -= ms; const bar = this.root.querySelector('.bar i'); if (bar) bar.style.transform = `scaleX(${a.g >= INTRO ? clamp(1 - a.wait / 4200) : 0})`;
-    if (a.wait > 0) return; if (a.g >= GATES - 1) return this.stop();
-    a.g++; this.glide(a.g, a.g ? 950 : 2500); a.wait = a.g >= INTRO ? 4200 : a.g ? 1900 : 1700;
+    const now = performance.now(); if (!a.due) a.due = now + a.wait;
+    const bar = this.root.querySelector('.bar i'); if (bar) bar.style.transform = `scaleX(${a.g >= INTRO ? clamp(1 - (a.due - now) / 4200) : 0})`;
+    if (now < a.due) return; if (a.g >= GATES - 1) return this.stop();
+    a.g++; this.glide(a.g, a.g ? 950 : 2500); a.wait = a.g >= INTRO ? 4200 : a.g ? 1900 : 1700; a.due = 0;
   }
-  kick() { if (!this.raf && !this.dead) { this.last = performance.now(); this.raf = requestAnimationFrame(t => this.tick(t)); } }
+  // Stops the clock on a waiting frame, keeping what is left of the wait.
+  hold() { const a = this.auto; if (a?.due) { a.wait = Math.max(0, a.due - performance.now()); a.due = 0; } }
+  kick() { if (!this.raf && !this.dead) { clearTimeout(this.idle); this.last = performance.now(); this.raf = requestAnimationFrame(t => this.tick(t)); } }
   tick(now) {
     this.raf = 0; const ms = clamp(now - this.last, 1, 50), dt = ms / 1000; this.last = now;
     if (this.frozen == null) this.runAuto(ms); this.goal = this.read();
     if (this.enter < 1) this.enter = this.goal > .25 ? 1 : clamp(this.enter + ms / 1900); // scrolling on ends the entrance
     this.t += (this.goal - this.t) * (1 - Math.exp(-dt * (this.move ? 30 : 11))); this.mx += (this.tx - this.mx) * (1 - Math.exp(-dt * 4));
-    const live = this.t < FLY * .9 && this.frozen == null, moving = Math.abs(this.goal - this.t) > .0004 || Math.abs(this.tx - this.mx) > .003 || this.auto || this.move || this.enter < 1;
+    const live = this.t < FLY * .9 && this.frozen == null, moving = Math.abs(this.goal - this.t) > .0004 || Math.abs(this.tx - this.mx) > .003 || this.move || this.enter < 1;
     if (!moving) this.t = this.goal;
-    // While a frame rests in the gate only the progress bar moves, so the picture is left alone.
+    // While a frame rests in the gate the picture is left alone.
     const sig = `${this.t.toFixed(5)},${this.mx.toFixed(3)}`; if (live || this.enter < 1 || this.dirty || sig !== this.sig) { this.sig = sig; this.dirty = 0; this.draw(); }
-    if ((moving || live) && !document.hidden) this.raf = requestAnimationFrame(t => this.tick(t));
+    if (document.hidden) return;
+    if (moving) this.raf = requestAnimationFrame(t => this.tick(t));
+    else { // Nothing is travelling: the sky drifts a few pixels a second, so a few pictures a second show all of it.
+      const a = this.frozen == null ? this.auto : null, left = a ? Math.max(0, a.due - performance.now()) : Infinity; // a chapter's progress bar steps at the same pace
+      const wait = Math.min(live || a?.g >= INTRO ? AMBIENT : Infinity, left);
+      if (wait < Infinity) this.idle = setTimeout(() => this.kick(), wait);
+    }
   }
   draw() {
     const { gl, vw, vh } = this, t = this.t; if (t > trackHeight) return;
@@ -223,7 +233,7 @@ export class Film {
       const c = (id - at) * L, y = L / 2 - G; el.style.transform = quad(this.fw, this.fh, pt(c - y, E), pt(c - y, 1 - E), pt(c + y, 1 - E), pt(c + y, E));
     }
   }
-  destroy() { if (this.dead) return; this.dead = 1; cancelAnimationFrame(this.raf); this.ac.abort(); this.ro.disconnect(); this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
+  destroy() { if (this.dead) return; this.dead = 1; cancelAnimationFrame(this.raf); clearTimeout(this.idle); this.ac.abort(); this.ro.disconnect(); this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }
 // matrix3d that maps a w×h box onto four screen points.
 function quad(w, h, p0, p1, p2, p3) {

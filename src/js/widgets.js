@@ -45,7 +45,7 @@ function tv(el, on) {
     rows.forEach((row, i) => { const bs = items(i), b = bs[mem[i]]; bs.forEach((x, k) => { x.tabIndex = i === r && k === mem[i] ? 0 : -1; x.classList.toggle('on', i === r && k === mem[i]); }); const step = bs[1].offsetLeft - bs[0].offsetLeft, ul = row.querySelector('ul'), max = Math.max(0, ul.scrollWidth - ul.clientWidth); ul.style.transform = `translateX(${-Math.min(max, Math.max(0, mem[i] - 1) * step)}px)`; if (i === r && focus) b.focus({ preventScroll: true }); });
     el.querySelector('.tv-rows').style.transform = `translateY(${-rows[r].offsetTop}px)`;
     const f = films[items(r)[mem[r]].dataset.i]; info.querySelector('[data-t]').textContent = f[0]; info.querySelector('[data-m]').textContent = `${f[1]}, ${f[2]}`; info.querySelector('[data-d]').textContent = f[3];
-    clearTimeout(wait); wait = setTimeout(() => { side ^= 1; backs[side].style.backgroundImage = `url(/stills/${f[4]}.jpg)`; backs[side].style.opacity = 1; backs[side ^ 1].style.opacity = 0; }, 0);
+    clearTimeout(wait); wait = setTimeout(() => { side ^= 1; backs[side].style.backgroundImage = `url(/stills/${f[4]}-720.webp)`; backs[side].style.opacity = 1; backs[side ^ 1].style.opacity = 0; }, 0);
   };
   const move = (k, focus) => { const s = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[k]; if (!s) return false; r = Math.min(rows.length - 1, Math.max(0, r + s[0])); mem[r] = Math.min(items(r).length - 1, Math.max(0, mem[r] + s[1])); show(focus); return true; };
   const mode = m => { scr.dataset.mode = m; el.querySelectorAll('[data-mode][aria-pressed]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m)); el.querySelector('.tv-good').inert = m !== 'good'; };

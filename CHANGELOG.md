@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-02
+
+- The film stills are WebP in two sizes, about a quarter of the old download.
+- The reel draws about 12 times a second while only the sky is drifting, and not at all while a frame rests in the gate.
+
 ## Alpha 1 (2026-12-25)
 
 The first public release.

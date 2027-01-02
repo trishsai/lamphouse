@@ -29,7 +29,7 @@ export function drum({ view, from, to, a, b, y0, y1, release }) {
   for (let k = 0; k <= n; k++) {
     const c = el('t-cell', strip), r = reels[a + dir * k]; el('t-edge l', c); el('t-edge r', c); cells.push(c);
     if (k === 0) c.inner = hold(from, y0, 't-win', c); else if (k === n) c.inner = hold(to, y1, 't-win', c);
-    else { c.inner = el('t-win t-still', c); c.inner.style.backgroundImage = `url(/stills/${r.still}.jpg)`; }
+    else { c.inner = el('t-win t-still', c); c.inner.style.backgroundImage = `url(/stills/${r.still}${innerWidth * devicePixelRatio <= 900 ? '-720' : ''}.webp)`; }
     c.shade = el('t-shade', c);
   }
   document.body.append(layer); cells[0].inner.scrollTop = y0; cells[n].inner.scrollTop = y1;
